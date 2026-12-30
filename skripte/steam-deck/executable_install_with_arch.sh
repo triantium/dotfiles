@@ -3,19 +3,19 @@
 
 NOTE="[Note] -> "
 
-echo $NOTE"Disable Read-Only"
+echo "${NOTE}Disable Read-Only"
 sudo steamos-readonly disable
 
-echo $NOTE"Initialize the pacman keyring"
+echo "${NOTE}Initialize the pacman keyring"
 sudo pacman-key --init
 
-echo $NOTE"Populate the pacman keyring"
+echo "${NOTE}Populate the pacman keyring"
 sudo pacman-key --populate archlinux holo
 
-echo $NOTE"Installing the Software Specified"
-sudo pacman -S $1
+echo "${NOTE}Installing the Software Specified"
+sudo pacman -S "$1"
 
-echo $NOTE"Making Steam OS Read-Only"
+echo "${NOTE}Making Steam OS Read-Only"
 sudo steamos-readonly enable
 
-echo $NOTE"You May Close the Terminal Now."
+echo "${NOTE}You May Close the Terminal Now."

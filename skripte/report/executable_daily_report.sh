@@ -10,15 +10,15 @@ email=$(git config --get user.email)
 
 function logs {
   (
-    cd "${1}"
+    cd "${1}" || return
 
     if [ ! -d ".git" ] ; then
       return
     fi
     commits=$( git bidaily | wc -l)
-    if [ ${commits} !=  0 ] ; then
+    if [ "${commits}" !=  0 ] ; then
       echo "---"
-      echo "$(basename ${1})"
+      basename "${1}"
       git log --author="$email" --since '36 hours ago' --oneline || echo "Fehler in $(pwd)"
       echo ''
     fi
@@ -27,4 +27,4 @@ function logs {
 
 export -f logs
 
-fd -t d -H '\.git$'  ${HOME} --exec bash -c "logs {//}"
+fd -t d -H '\.git$'  "${HOME}" --exec bash -c "logs {//}"

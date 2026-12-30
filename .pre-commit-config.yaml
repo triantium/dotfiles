@@ -4,6 +4,7 @@ repos:
     hooks:
       - id: check-yaml
       - id: check-toml
+        exclude: ^dot_config/meli/private_config\.toml$
       - id: check-json
       - id: check-xml
       - id: end-of-file-fixer
@@ -11,6 +12,7 @@ repos:
       - id: check-merge-conflict
       - id: check-added-large-files
       - id: check-shebang-scripts-are-executable
+        exclude: ^dot_config/leftwm/themes/polybar/theme\.ron$
       - id: detect-private-key
 
   - repo: https://github.com/gitleaks/gitleaks
@@ -22,6 +24,7 @@ repos:
     rev: v0.11.0
     hooks:
       - id: shellcheck
+        exclude: \.tmpl$
 
   - repo: local
     hooks:

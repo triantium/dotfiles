@@ -10,6 +10,7 @@ Checks performed per template:
   - *.xml: XML parse
   - shell scripts (*.sh, or shebang bash/sh/zsh): bash -n syntax check
   - gitconfig-like names: git config --file <tmp> --list
+  - *.nu / nushell shebang: nu-check
 
 The hook is intentionally local and uses the machine's chezmoi data, because
 templates may depend on chezmoi variables and secret helpers.
@@ -41,22 +42,23 @@ def err(msg: str) -> None:
     print(msg, file=sys.stderr)
 
 
-def run(cmd: list[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        cmd,
-        input=input_text,
-        text=True,
+def run_text(cmd: list[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, input=input_text, text=True, capture_output=True)
+
+
+def render_template(path: Path) -> bytes:
+    # Use stdin bytes so binary templates (e.g. pfx) are handled safely.
+    proc = subprocess.run(
+        ["chezmoi", "execute-template"],
+        input=path.read_bytes(),
         capture_output=True,
     )
-
-
-def render_template(path: Path) -> str:
-    # Use stdin so we don't depend on chezmoi source-path resolution.
-    proc = run(["chezmoi", "execute-template"], input_text=path.read_text(encoding="utf-8", errors="replace"))
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()
+        detail = (proc.stderr or b"").decode("utf-8", errors="replace").strip() or (
+            proc.stdout or b""
+        ).decode("utf-8", errors="replace").strip()
         raise ValueError(f"chezmoi execute-template failed:\n{detail}")
-    return proc.stdout
+    return proc.stdout or b""
 
 
 def target_name(path: Path) -> str:
@@ -73,7 +75,9 @@ def looks_like_shell(name: str, content: str) -> bool:
     if not first:
         return False
     line = first[0]
-    return line.startswith("#!") and any(sh in line for sh in ("bash", "/sh", "zsh", "env sh", "env bash"))
+    return line.startswith("#!") and any(
+        sh in line for sh in ("bash", "/sh", "zsh", "env sh", "env bash")
+    )
 
 
 def looks_like_nushell(name: str, content: str) -> bool:
@@ -88,10 +92,9 @@ def looks_like_nushell(name: str, content: str) -> bool:
 
 def looks_like_gitconfig(name: str) -> bool:
     base = name
-    # strip common chezmoi prefixes for matching only
     for prefix in ("dot_", "private_", "executable_", "readonly_", "symlink_"):
         if base.startswith(prefix):
-            base = base[len(prefix):]
+            base = base[len(prefix) :]
     return base in {"gitconfig", "gitconfig.tmpl"} or base.endswith("gitconfig")
 
 
@@ -99,7 +102,6 @@ def validate_yaml(path: str, content: str) -> None:
     if yaml is None:
         err(f"WARN: PyYAML not installed, skipping YAML validation for {path}")
         return
-    # safe_load_all accepts multi-document files and empty documents.
     list(yaml.safe_load_all(content))
 
 
@@ -115,7 +117,6 @@ def validate_toml(path: str, content: str) -> None:
 
 
 def validate_xml(path: str, content: str) -> None:
-    # ElementTree needs a single root; wrap if needed? No, config XML should have one root.
     ET.fromstring(content)
 
 
@@ -124,7 +125,7 @@ def validate_shell(path: str, content: str) -> None:
     if not bash:
         err(f"WARN: bash not found, skipping shell syntax check for {path}")
         return
-    proc = run([bash, "-n"], input_text=content)
+    proc = run_text([bash, "-n"], input_text=content)
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
         raise ValueError(f"bash -n failed:\n{detail}")
@@ -139,7 +140,7 @@ def validate_gitconfig(path: str, content: str) -> None:
         tmp.write(content)
         tmp_name = tmp.name
     try:
-        proc = run([git, "config", "--list", "--file", tmp_name])
+        proc = run_text([git, "config", "--list", "--file", tmp_name])
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip()
             raise ValueError(f"git config parse failed:\n{detail}")
@@ -152,48 +153,78 @@ def validate_nushell(path: str, content: str) -> None:
     if not nu:
         err(f"WARN: nu not found, skipping nushell validation for {path}")
         return
-    # nu-check prints "true"/"false" and exits 0; validate rendered content via a temp file.
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=".nu", encoding="utf-8") as tmp:
         tmp.write(content)
         tmp_name = tmp.name
     try:
         quoted = tmp_name.replace("'", "'\\''")
-        check = run([nu, "-c", f"nu-check '{quoted}'"])
+        check = run_text([nu, "-c", f"nu-check '{quoted}'"])
         if check.stdout.strip() != "true":
-            debug = run([nu, "-c", f"nu-check --debug '{quoted}'"])
+            debug = run_text([nu, "-c", f"nu-check --debug '{quoted}'"])
             detail = (debug.stderr or debug.stdout or check.stderr or check.stdout).strip()
             raise ValueError(f"nu-check failed:\n{detail}")
     finally:
         os.unlink(tmp_name)
 
 
-def validate_rendered(path: Path, rendered: str) -> None:
+def is_text_target(name: str) -> bool:
+    lower = name.lower()
+    if lower.endswith((".yaml", ".yml", ".json", ".toml", ".xml", ".sh", ".nu")):
+        return True
+    if ".sh." in lower:
+        return True
+    if looks_like_gitconfig(name):
+        return True
+    return False
+
+
+def validate_rendered(path: Path, rendered: bytes) -> None:
     if not rendered.strip():
         return
 
     name = target_name(path)
     lower = name.lower()
 
+    # Binary/non-text targets: render-success is the sanity check.
+    if not is_text_target(name):
+        # Still try shell/gitconfig detection from decoded content when possible.
+        try:
+            decoded = rendered.decode("utf-8")
+        except UnicodeDecodeError:
+            return
+        if looks_like_gitconfig(name):
+            validate_gitconfig(str(path), decoded)
+        elif looks_like_nushell(name, decoded):
+            validate_nushell(str(path), decoded)
+        elif looks_like_shell(name, decoded):
+            validate_shell(str(path), decoded)
+        return
+
+    try:
+        content = rendered.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"rendered output is not valid UTF-8 for text target: {exc}") from exc
+
     if lower.endswith((".yaml", ".yml")):
-        validate_yaml(str(path), rendered)
+        validate_yaml(str(path), content)
         return
     if lower.endswith(".json"):
-        validate_json(str(path), rendered)
+        validate_json(str(path), content)
         return
     if lower.endswith(".toml"):
-        validate_toml(str(path), rendered)
+        validate_toml(str(path), content)
         return
     if lower.endswith(".xml"):
-        validate_xml(str(path), rendered)
+        validate_xml(str(path), content)
         return
     if looks_like_gitconfig(name):
-        validate_gitconfig(str(path), rendered)
+        validate_gitconfig(str(path), content)
         return
-    if looks_like_nushell(name, rendered):
-        validate_nushell(str(path), rendered)
+    if looks_like_nushell(name, content):
+        validate_nushell(str(path), content)
         return
-    if looks_like_shell(name, rendered):
-        validate_shell(str(path), rendered)
+    if looks_like_shell(name, content):
+        validate_shell(str(path), content)
         return
 
 

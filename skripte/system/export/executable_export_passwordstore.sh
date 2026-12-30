@@ -6,19 +6,17 @@ prefix=${PASSWORD_STORE_DIR:-$HOME/.password-store}
 target_file="passwords_from_pass.md"
 echo "Exporting passwords to $target_file"
 
-current_dir=""
-
-echo "# Passworter generiert am $(date)" > $target_file
+echo "# Passworter generiert am $(date)" > "$target_file"
 
 current_top_folder=""
 
 for file in "$prefix"/**/*.gpg; do
     # echo "${file}"
     file="${file/$prefix\//}"
-    
+
     # Remove leading slash to get relative path (e.g., "Work/Email.gpg")
     rel_path="${file#/}"
-    
+
     # Extract everything before the first slash
     top_folder="${rel_path%%/*}"
 
