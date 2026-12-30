@@ -1,30 +1,49 @@
 repos:
-  -   repo: https://github.com/pre-commit/pre-commit-hooks
-      rev: v6.0.0
-      hooks:
-        - id: check-yaml
-        - id: end-of-file-fixer
-        - id: trailing-whitespace
-        - id: check-shebang-scripts-are-executable
-        - id: check-toml
-        - id: check-json
-        - id: check-xml
-        - id: detect-private-key
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-xml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: check-shebang-scripts-are-executable
+      - id: detect-private-key
+
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0
     hooks:
       - id: gitleaks
-  -   repo: https://github.com/koalaman/shellcheck-precommit
-      rev: v0.11.0
-      hooks:
-      -   id: shellcheck
+
+  - repo: https://github.com/koalaman/shellcheck-precommit
+    rev: v0.11.0
+    hooks:
+      - id: shellcheck
+
   - repo: local
     hooks:
-    -   id: chezmoi-render-templates
-        name: render-templates
+      - id: chezmoi-render-templates
+        name: chezmoi render + validate templates
         language: system
-        verbose: false
-        entry: bash -c  'cat "$@" |  chezmoi execute-template > /dev/null' -- # just the error codes and the error
-        exclude: ^\.chezmoi.*\.tmpl$
-        #entry: chezmoi execute-template
+        entry: python3 .pre-commit-scripts/validate_templates.py
         files: ^.*\.tmpl$
+        exclude: ^\.chezmoi.*\.tmpl$
+        pass_filenames: true
+        verbose: false
+
+      - id: systemd-user-units
+        name: systemd-analyze verify (user units, syntax)
+        language: system
+        entry: bash .pre-commit-scripts/validate_systemd_units.sh
+        files: ^dot_config/systemd/user/.*\.(service|timer|socket|target|path|mount)$
+        pass_filenames: true
+
+      - id: nushell-check
+        name: nu-check (nushell config)
+        language: system
+        entry: bash .pre-commit-scripts/validate_nushell.sh
+        files: ^dot_config/nushell/.*\.nu$
+        pass_filenames: true
