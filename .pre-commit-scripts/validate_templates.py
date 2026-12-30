@@ -8,7 +8,7 @@ Checks performed per template:
   - *.json: JSON parse
   - *.toml: TOML parse
   - *.xml: XML parse
-  - shell scripts (*.sh, or shebang bash/sh/zsh): bash -n syntax check
+  - shell scripts (*.sh, bashrc/zshrc/profile, or shebang bash/sh/zsh): shell -n syntax check
   - gitconfig-like names: git config --file <tmp> --list
   - *.nu / nushell shebang: nu-check
 
@@ -68,16 +68,39 @@ def target_name(path: Path) -> str:
     return name
 
 
-def looks_like_shell(name: str, content: str) -> bool:
-    if name.endswith(".sh") or ".sh." in name:
-        return True
+def shell_kind(name: str, content: str) -> str | None:
+    lower = name.lower()
+    base = lower
+    for prefix in ("dot_", "private_", "executable_", "readonly_", "symlink_"):
+        if base.startswith(prefix):
+            base = base[len(prefix):]
+
+    if base.endswith(".zsh") or base in {"zshrc", "zprofile", "zshenv", "zlogin", "zlogout"}:
+        return "zsh"
+    if base.endswith(".bash") or base in {"bashrc", "bash_profile", "bash_aliases", "bash_logout"}:
+        return "bash"
+    if base == "profile":
+        return "sh"
+    if lower.endswith(".sh") or ".sh." in lower:
+        return "bash"
+
     first = content.splitlines()[:1]
     if not first:
-        return False
+        return None
     line = first[0]
-    return line.startswith("#!") and any(
-        sh in line for sh in ("bash", "/sh", "zsh", "env sh", "env bash")
-    )
+    if not line.startswith("#!"):
+        return None
+    if "zsh" in line:
+        return "zsh"
+    if "bash" in line:
+        return "bash"
+    if "/sh" in line or "env sh" in line:
+        return "sh"
+    return None
+
+
+def looks_like_shell(name: str, content: str) -> bool:
+    return shell_kind(name, content) is not None
 
 
 def looks_like_nushell(name: str, content: str) -> bool:
@@ -120,15 +143,16 @@ def validate_xml(path: str, content: str) -> None:
     ET.fromstring(content)
 
 
-def validate_shell(path: str, content: str) -> None:
-    bash = shutil.which("bash")
-    if not bash:
-        err(f"WARN: bash not found, skipping shell syntax check for {path}")
+def validate_shell(path: str, content: str, *, kind: str = "bash") -> None:
+    shell = shutil.which(kind) or (shutil.which("bash") if kind in {"sh", "bash"} else None)
+    if not shell:
+        err(f"WARN: {kind} not found, skipping shell syntax check for {path}")
         return
-    proc = run_text([bash, "-n"], input_text=content)
+    flag = "-n"
+    proc = run_text([shell, flag], input_text=content)
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
-        raise ValueError(f"bash -n failed:\n{detail}")
+        raise ValueError(f"{kind} -n failed:\n{detail}")
 
 
 def validate_gitconfig(path: str, content: str) -> None:
@@ -169,9 +193,15 @@ def validate_nushell(path: str, content: str) -> None:
 
 def is_text_target(name: str) -> bool:
     lower = name.lower()
-    if lower.endswith((".yaml", ".yml", ".json", ".toml", ".xml", ".sh", ".nu")):
+    base = lower
+    for prefix in ("dot_", "private_", "executable_", "readonly_", "symlink_"):
+        if base.startswith(prefix):
+            base = base[len(prefix):]
+    if lower.endswith((".yaml", ".yml", ".json", ".toml", ".xml", ".sh", ".nu", ".zsh", ".bash")):
         return True
     if ".sh." in lower:
+        return True
+    if base in {"zshrc", "zprofile", "zshenv", "zlogin", "zlogout", "bashrc", "bash_profile", "bash_aliases", "bash_logout", "profile"}:
         return True
     if looks_like_gitconfig(name):
         return True
@@ -192,12 +222,13 @@ def validate_rendered(path: Path, rendered: bytes) -> None:
             decoded = rendered.decode("utf-8")
         except UnicodeDecodeError:
             return
+        kind = shell_kind(name, decoded)
         if looks_like_gitconfig(name):
             validate_gitconfig(str(path), decoded)
         elif looks_like_nushell(name, decoded):
             validate_nushell(str(path), decoded)
-        elif looks_like_shell(name, decoded):
-            validate_shell(str(path), decoded)
+        elif kind:
+            validate_shell(str(path), decoded, kind=kind)
         return
 
     try:
@@ -223,8 +254,9 @@ def validate_rendered(path: Path, rendered: bytes) -> None:
     if looks_like_nushell(name, content):
         validate_nushell(str(path), content)
         return
-    if looks_like_shell(name, content):
-        validate_shell(str(path), content)
+    kind = shell_kind(name, content)
+    if kind:
+        validate_shell(str(path), content, kind=kind)
         return
 
 

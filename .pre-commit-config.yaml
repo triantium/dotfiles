@@ -50,3 +50,14 @@ repos:
         entry: bash .pre-commit-scripts/validate_nushell.sh
         files: ^dot_config/nushell/.*\.nu$
         pass_filenames: true
+
+      - id: leftwm-check
+        name: leftwm-check (config syntax)
+        language: system
+        entry: >-
+          bash -c 'command -v leftwm-check >/dev/null || { echo "leftwm-check not found, skipping"; exit 0; };
+          rc=0; for f in "$@"; do out=$(leftwm-check "$f" 2>&1);
+          if printf "%s\n" "$out" | grep -q "Configuration failed"; then printf "%s\n" "$out"; rc=1; fi;
+          done; exit $rc' --
+        files: ^dot_config/leftwm/config\.ron$
+        pass_filenames: true
